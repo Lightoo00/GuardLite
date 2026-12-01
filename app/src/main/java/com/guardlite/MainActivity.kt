@@ -22,6 +22,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.ProgressBar
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 
@@ -35,6 +36,8 @@ class MainActivity : Activity() {
     private val amber = Color.parseColor("#F59E0B")
     private val green = Color.parseColor("#22C55E")
     private val muted = Color.parseColor("#8FA3B8")
+    private val blue = Color.parseColor("#3B82F6")
+    private val panel = Color.parseColor("#2A3B4F")
 
     private class Row(
         val title: String,
@@ -190,7 +193,7 @@ class MainActivity : Activity() {
         detail.text = "قراءة التطبيقات وصلاحياتها وتواقيعها"
 
         Thread {
-            val res = try { Scanner.scan(this) } catch (e: Exception) { null }
+            val res = try { Scanner.scan(this, trusted()) } catch (e: Exception) { null }
             val ch = try { Scanner.deviceChecks(this) } catch (e: Exception) { emptyList() }
             val ic = HashMap<String, Drawable>()
             if (res != null) {
@@ -230,7 +233,7 @@ class MainActivity : Activity() {
             mid > 0 -> { status.text = "$mid تطبيق مشبوه للمراجعة"; status.setTextColor(amber) }
             else -> { status.text = "لا توجد مؤشرات خطر"; status.setTextColor(green) }
         }
-        detail.text = "فُحص ${r.apps.size} تطبيقاً مثبّتاً • تُجوهل ${r.systemSkipped} تطبيق نظام (لم يُمسّ)" +
+        detail.text = "فُحص ${r.apps.size} تطبيقاً • ${r.vendorCount} منها أصلي من الشركة المصنّعة • تُجوهل ${r.systemSkipped} تطبيق نظام" +
             if (r.usageGranted) " • ${r.background.size} يعمل بالخلفية" else ""
     }
 
@@ -262,13 +265,19 @@ class MainActivity : Activity() {
     }
 
     private fun appRow(f: Scanner.Finding): Row {
+        if (f.trust == "vendor") {
+            return Row(f.label, f.trustNotes.firstOrNull() ?: "", "الشركة المصنّعة", blue, icons[f.pkg], f, null)
+        }
+        if (f.trust == "user") {
+            return Row(f.label, "وضعته في قائمة الثقة", "موثوق لديك", blue, icons[f.pkg], f, null)
+        }
         val (label, color) = levelOf(f.score)
         val sub = when {
             f.reasons.isEmpty() -> "لا توجد مؤشرات خطر"
             f.reasons.size == 1 -> f.reasons[0]
             else -> f.reasons[0] + "  (+${f.reasons.size - 1})"
         }
-        return Row(f.label, sub, label, color, icons[f.pkg], f, null)
+        return Row(f.label, sub, "$label ${f.score}%", color, icons[f.pkg], f, null)
     }
 
     private fun backgroundRows(r: Scanner.Result): List<Row> {
@@ -287,7 +296,7 @@ class MainActivity : Activity() {
         }
         return r.background.map {
             Row(it.label, "عمل بالخلفية نحو ${it.bgMinutes} دقيقة دون أن تفتحه",
-                levelOf(it.score).first, levelOf(it.score).second, icons[it.pkg], it, null)
+                "${levelOf(it.score).first} ${it.score}%", levelOf(it.score).second, icons[it.pkg], it, null)
         }
     }
 
@@ -333,28 +342,87 @@ class MainActivity : Activity() {
     private fun presentDetail(f: Scanner.Finding, sha: String, known: Boolean) {
         val sb = StringBuilder()
         sb.append(f.pkg).append("\n\n")
-        sb.append("درجة الخطورة: ").append(if (known) 100 else f.score).append("/100\n\n")
-        if (known) sb.append("• مطابق لقاعدة التواقيع الخبيثة المحلية (بصمة الملف)\n")
-        if (f.reasons.isEmpty() && !known) sb.append("لا توجد مؤشرات خطر.\n")
-        for (r in f.reasons) sb.append("• ").append(r).append('\n')
+        if (f.trust == null) sb.append("احتمال الخطورة: ").append(if (known) 100 else f.score).append("%\n\n")
+        if (known) sb.append("⚠ مطابق لقاعدة التواقيع الخبيثة المحلية (بصمة الملف)\n")
+        for (r in f.reasons) sb.append("⚠ ").append(r).append('\n')
+        for (t in f.trustNotes) sb.append("✓ ").append(t).append('\n')
+        if (f.reasons.isEmpty() && f.trustNotes.isEmpty() && !known) sb.append("لا توجد مؤشرات خطر.\n")
         if (sha.isNotEmpty()) sb.append("\nSHA-256:\n").append(sha).append('\n')
-        sb.append("\nهذه مؤشرات سلوكية وليست حكماً نهائياً؛ للتأكد افحص البصمة على VirusTotal.")
+        sb.append("\nالنتيجة تقدير احتمالي وليست حكماً قاطعاً. إن كنت تعرف التطبيق وتثق به فاضغط «أثق به».")
 
-        val b = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle(f.label)
-            .setMessage(sb.toString())
-            .setNeutralButton("الإعدادات") { _, _ ->
-                openIntent(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + f.pkg)))
-            }
-            .setNegativeButton("إلغاء التثبيت") { _, _ ->
-                openIntent(Intent(Intent.ACTION_DELETE, Uri.parse("package:" + f.pkg)))
-            }
-        if (sha.isNotEmpty()) {
-            b.setPositiveButton("VirusTotal") { _, _ ->
-                openIntent(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.virustotal.com/gui/file/$sha")))
+        var dlg: AlertDialog? = null
+
+        fun action(label: String, color: Int, go: () -> Unit): Button = Button(this).apply {
+            text = label
+            textSize = 13f
+            setTextColor(Color.WHITE)
+            background = rounded(color, 10)
+            stateListAnimator = null
+            setOnClickListener {
+                dlg?.dismiss()
+                go()
             }
         }
-        b.show()
+
+        fun rowOf(buttons: List<Button>): LinearLayout = LinearLayout(this).apply {
+            for (x in buttons) {
+                addView(x, LinearLayout.LayoutParams(0, dp(44), 1f).apply {
+                    setMargins(dp(4), dp(4), dp(4), dp(4))
+                })
+            }
+        }
+
+        val trustedNow = f.trust == "user"
+        val first = ArrayList<Button>()
+        if (sha.isNotEmpty()) {
+            first.add(action("VirusTotal", blue) {
+                openIntent(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.virustotal.com/gui/file/$sha")))
+            })
+        }
+        first.add(action("الإعدادات", panel) {
+            openIntent(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + f.pkg)))
+        })
+        val second = listOf(
+            action("إلغاء التثبيت", red) {
+                openIntent(Intent(Intent.ACTION_DELETE, Uri.parse("package:" + f.pkg)))
+            },
+            action(if (trustedNow) "إلغاء الثقة" else "أثق به", green) {
+                setTrusted(f.pkg, !trustedNow)
+                startScan()
+            }
+        )
+
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+            setPadding(dp(16), dp(8), dp(16), dp(12))
+            addView(TextView(context).apply {
+                text = sb.toString()
+                textSize = 13f
+                setTextColor(Color.parseColor("#D6E0EA"))
+                setTextIsSelectable(true)
+                setPadding(0, 0, 0, dp(8))
+            })
+            addView(rowOf(first))
+            addView(rowOf(second))
+        }
+
+        dlg = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle(f.label)
+            .setView(ScrollView(this).apply { addView(body) })
+            .create()
+        dlg?.show()
+    }
+
+    private fun trusted(): Set<String> {
+        val s = getSharedPreferences("gl", MODE_PRIVATE).getStringSet("trusted", null)
+        return if (s == null) emptySet() else HashSet(s)
+    }
+
+    private fun setTrusted(pkg: String, on: Boolean) {
+        val s = HashSet(trusted())
+        if (on) s.add(pkg) else s.remove(pkg)
+        getSharedPreferences("gl", MODE_PRIVATE).edit().putStringSet("trusted", s).apply()
     }
 
     private fun openSettings(action: String) = openIntent(Intent(action))

@@ -1,0 +1,42 @@
+# نموذج التقييم: انحدار لوجستي بسيط (log-odds). الاحتمال = 1 / (1 + e^-z)
+# z = prior + مجموع أوزان المؤشرات المنطبقة (موجب = يرفع الخطورة، سالب = يخفضها).
+# تنبيه صريح: هذه أوزان خبرة (Expert-set) وليست مُدرَّبة على قاعدة بيانات برمجيات خبيثة.
+# يمكنك تعديلها هنا، أو استبدالها بأوزان مُدرَّبة لاحقاً دون تغيير الكود.
+
+prior=-3.5
+
+# مؤشرات خطر
+acc=2.6
+admin=2.4
+listener=1.4
+overlay=1.0
+install=1.1
+sms=1.6
+calllog=0.7
+hidden=1.5
+debug_cert=1.2
+sideload=0.9
+impersonate_pkg=3.0
+fake_brand=3.0
+old_target=0.6
+many_perms=0.7
+bg=1.0
+util_overreach=1.8
+recent=0.5
+
+# تراكيب خطرة (إضافية فوق المؤشرات المنفردة)
+combo_acc_overlay=2.2
+combo_acc_install=1.8
+combo_admin_hidden=2.5
+combo_listener_sms=1.3
+combo_stalk=2.0
+
+# أدلة ثقة
+store=-2.2
+with_system=-1.0
+oem_ns=-1.2
+old=-0.4
+used=-0.8
+
+# سقف z للتطبيقات الموقّعة بشهادة الشركة المصنّعة (لا يُجمع، يُطبَّق كحد أعلى)
+vendor_cap=-3.2
