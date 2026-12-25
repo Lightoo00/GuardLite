@@ -1,0 +1,14 @@
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+*.apk
+captures/
+.DS_Store
+
+# مفاتيح التوقيع لا تُرفع أبداً
+*.p12
+*.jks
+*.keystore
+SECRETS*
